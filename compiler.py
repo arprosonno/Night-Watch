@@ -77,20 +77,21 @@ def _heuristic_compile(text: str) -> Optional[Dict[str, Any]]:
     if "never paid before" in low:
         clauses.append({"fact": "counterparty.is_new", "op": "eq", "value": True})
 
-    m_fail = re.search(r"failed to log in\s+(\d+)\s+or more times in the\s+(\d+)\s+minutes before", low)
+    m_fail = re.search(
+        r"failed to log in\s+(?:at least\s+)?(\d+)(?:\s+or more)?\s+times?\s+in\s+the\s+(\d+)\s+minutes?\s+before",
+        low,
+    )
     if m_fail:
         cnt, win = int(m_fail.group(1)), int(m_fail.group(2))
         clauses.append({"fact": f"f.failed_logins_{win}m", "op": "gte", "value": cnt})
 
     any_clauses: List[Dict[str, Any]] = []
-    m_amt = re.search(r"(?:amount is\s+)?(\d+)\s+taka\s+or\s+more", low)
-    if not m_amt:
-        m_amt = re.search(r"amount is at least\s+(\d+)\s+taka", low)
+    m_amt = re.search(r"(?:amount is\s+)?(?:at least\s+)?(\d+)\s+taka(?:\s+or\s+more)?", low)
     if m_amt:
         any_clauses.append({"fact": "event.amount", "op": "gte", "value": int(m_amt.group(1))})
 
     m_out = re.search(
-        r"(\d+)\s+or more outgoing payments.*?in the\s+(\d+)\s+minutes before",
+        r"(?:at least\s+)?(\d+)(?:\s+or more)?\s+outgoing payments?.*?in\s+the\s+(\d+)\s+minutes?\s+before",
         low,
     )
     if m_out:
