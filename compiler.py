@@ -74,7 +74,11 @@ def _heuristic_compile(text: str) -> Optional[Dict[str, Any]]:
     if m_sim:
         clauses.append({"fact": "f.mins_since_sim_swap", "op": "lte", "value": int(m_sim.group(1))})
 
-    if "payee they have never paid before" in low or "payee this customer has never paid before" in low or "never paid before" in low:
+    if (
+        "payee they have never paid before" in low
+        or "payee this customer has never paid before" in low
+        or "never paid before" in low
+    ):
         clauses.append({"fact": "counterparty.is_new", "op": "eq", "value": True})
 
     m_fail = re.search(r"failed to log in\s+(\d+)\s+or more times in the\s+(\d+)\s+minutes before", low)
@@ -89,7 +93,10 @@ def _heuristic_compile(text: str) -> Optional[Dict[str, Any]]:
     if m_amt:
         any_clauses.append({"fact": "event.amount", "op": "gte", "value": int(m_amt.group(1))})
 
-    m_out = re.search(r"(?:already sent|already made|at least)\s+(\d+)\s+or more outgoing payments.*?in the\s+(\d+)\s+minutes before", low)
+    m_out = re.search(
+        r"(\d+)\s+or more outgoing payments[^\n]*?in the\s+(\d+)\s+minutes before",
+        low,
+    )
     if m_out:
         cnt, win = int(m_out.group(1)), int(m_out.group(2))
         any_clauses.append({"fact": f"f.out_count_{win}m", "op": "gte", "value": cnt})
@@ -135,7 +142,6 @@ def compile_rule_text(text: str) -> Dict[str, Any]:
     if cache_key in _RULE_CACHE:
         return _RULE_CACHE[cache_key]
 
-    # Prefer deterministic heuristic when it cleanly matches known patterns so fact sets are 100% consistent
     compiled: Optional[Dict[str, Any]] = _heuristic_compile(text)
 
     if compiled is None and os.environ.get("GEMINI_API_KEY"):
