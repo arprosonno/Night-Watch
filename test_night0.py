@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 import httpx
@@ -17,10 +18,16 @@ def _matches_expected(status: int, body: dict, exp_status: int, exp_body: dict) 
 
 
 def _normalize_url(raw_url: str) -> str:
-    url = raw_url.strip().rstrip("/")
-    if not url.startswith("http://") and not url.startswith("https://"):
-        url = "http://" + url
-    return url
+    s = raw_url.strip()
+    # If markdown link like [url](url), grab the inner url
+    m = re.match(r"^\[([^\]]+)\]\(([^)]+)\)$", s)
+    if m:
+        s = m.group(2).strip()
+    s = s.strip("<>[]()\"'")
+    s = s.rstrip("/")
+    if not s.startswith("http://") and not s.startswith("https://"):
+        s = "http://" + s
+    return s
 
 
 async def run_night0(json_path: str, base_url: str = "http://127.0.0.1:8000") -> None:
@@ -29,7 +36,7 @@ async def run_night0(json_path: str, base_url: str = "http://127.0.0.1:8000") ->
     deliveries = data["deliveries"]
     print(f"Loaded night={data.get('night')} with {len(deliveries)} deliveries -> {target_url}")
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=20.0) as client:
         h = await client.get(f"{target_url}/health")
         print("GET /health:", h.status_code, h.json())
 

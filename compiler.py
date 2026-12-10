@@ -27,27 +27,17 @@ Condition forms:
 - {"any": [<condition>, ...]}
 - {"not": <condition>}
 
-Key mappings (ALWAYS include every fact/feature that appears in the condition, even inside an `any` branch that may evaluate to false):
-- "SIM was swapped X minutes ago or less" / "latest SIM swap was X minutes ago or less" -> {"fact": "f.mins_since_sim_swap", "op": "lte", "value": X}
-- "transfer to a payee they have never paid before" / "never paid before" -> {"fact": "counterparty.is_new", "op": "eq", "value": true}
-- "amount is X Taka or more" / "amount is at least X Taka" -> {"fact": "event.amount", "op": "gte", "value": X}
-- "outgoing payments (transfers, MFS cash-outs, card payments or bill payments) ... in the W minutes before" -> {"fact": "f.out_count_<W>m", "op": "gte", "value": N}
-- "failed to log in N or more times in the W minutes before" -> {"fact": "f.failed_logins_<W>m", "op": "gte", "value": N}
-
-Other valid keywords:
-- Event fields: event.amount, event.rail, event.memo, event.geo, event.device_id, event.success, event.entry_mode, event.biller_category, event.source, event.source_country, event.method, event.old_device_id, event.new_device_id, event.agent_id, event.card_id, event.customer.id, event.customer.segment, event.customer.age_band, event.customer.account_age_days, event.customer.last_active_days, event.customer.avg_monthly_out, event.customer.home_geo, event.counterparty.account_id, event.counterparty.bank, event.counterparty.name, event.counterparty.first_seen, event.beneficiary.account_id, event.beneficiary.bank, event.beneficiary.name, event.merchant.id, event.merchant.category, event.merchant.country
-- Built-in facts: account.balance, txn.hour, txn.geo_is_home, txn.amount_pct_of_monthly_avg, counterparty.is_new, counterparty.first_seen_days, counterparty.confirmed_fraud, counterparty.mins_since_beneficiary_add
-- Features: f.agents_90m, f.bills_20m, f.card_30m, f.card_cnt_5m, f.card_count_10m, f.card_max_120m, f.card_max_30m, f.card_txn_15m, f.cash_count_60m, f.cash_max_45m, f.cashouts_10m, f.cp_senders_30m, f.cust_amt_60m, f.dev_big_60m, f.dev_fail_30m, f.dev_people_60m, f.devices_60m, f.failed_25m, f.failed_logins_20m, f.failed_logins_30m, f.failed_logins_45m, f.failed_logins_60m, f.last_memo, f.last_out_memo, f.last_reset_method, f.mins_since_device_change, f.mins_since_fail, f.mins_since_login, f.mins_since_out, f.mins_since_reset, f.mins_since_sim_swap, f.new_device, f.out_cnt_60m, f.out_count_10m, f.out_count_15m, f.out_count_20m, f.out_count_25m, f.out_count_30m, f.out_new_sum_90m, f.out_sum_30m_inc, f.out_sum_15m, f.out_sum_30m, f.out_sum_60m, f.out_sum_90m, f.payers_60m, f.senders_15m, f.senders_to_cp_60m, f.small_card_10m, f.tr_max_60m
-
+Always include every fact/feature keyword that applies to any clause in the rule (including inside `any` or `all` groups).
 Return ONLY valid JSON without markdown code fences.
 """
 
 
 def _parse_outcome_and_stop(text: str) -> Dict[str, Any]:
     low = text.lower()
-    if "decline it" in low or "decline" in low.split("then")[-1]:
+    tail = low.split("then")[-1] if "then" in low else low
+    if "decline it" in low or "decline" in tail:
         decision = "DECLINE"
-    elif "hold it" in low or "hold" in low.split("then")[-1]:
+    elif "hold it" in low or "hold" in tail:
         decision = "HOLD"
     else:
         decision = "APPROVE"
@@ -79,10 +69,12 @@ def _heuristic_compile(text: str) -> Optional[Dict[str, Any]]:
     clauses: List[Dict[str, Any]] = []
 
     m_sim = re.search(r"sim\s+(?:was\s+)?swapped\s+(\d+)\s+minutes?\s+ago\s+or\s+less", low)
+    if not m_sim:
+        m_sim = re.search(r"latest\s+sim\s+swap\s+was\s+(\d+)\s+minutes?\s+ago\s+or\s+less", low)
     if m_sim:
         clauses.append({"fact": "f.mins_since_sim_swap", "op": "lte", "value": int(m_sim.group(1))})
 
-    if "transfer to a payee" in low and ("never paid before" in low or "first_seen is null" in low):
+    if "payee they have never paid before" in low or "payee this customer has never paid before" in low or "never paid before" in low:
         clauses.append({"fact": "counterparty.is_new", "op": "eq", "value": True})
 
     m_fail = re.search(r"failed to log in\s+(\d+)\s+or more times in the\s+(\d+)\s+minutes before", low)
@@ -91,16 +83,13 @@ def _heuristic_compile(text: str) -> Optional[Dict[str, Any]]:
         clauses.append({"fact": f"f.failed_logins_{win}m", "op": "gte", "value": cnt})
 
     any_clauses: List[Dict[str, Any]] = []
-    m_amt = re.search(r"amount\s+(?:is\s+)?(?:at least\s+|(\d+)\s+taka\s+or\s+more)", low)
+    m_amt = re.search(r"(?:amount is\s+)?(\d+)\s+taka\s+or\s+more", low)
+    if not m_amt:
+        m_amt = re.search(r"amount is at least\s+(\d+)\s+taka", low)
     if m_amt:
-        num_str = m_amt.group(1)
-        if not num_str:
-            m_amt2 = re.search(r"at least\s+(\d+)\s+taka", low)
-            num_str = m_amt2.group(1) if m_amt2 else None
-        if num_str:
-            any_clauses.append({"fact": "event.amount", "op": "gte", "value": int(num_str)})
+        any_clauses.append({"fact": "event.amount", "op": "gte", "value": int(m_amt.group(1))})
 
-    m_out = re.search(r"(?:at least|already sent|already made)\s+(\d+)\s+or more outgoing payments.*?in the\s+(\d+)\s+minutes before", low)
+    m_out = re.search(r"(?:already sent|already made|at least)\s+(\d+)\s+or more outgoing payments.*?in the\s+(\d+)\s+minutes before", low)
     if m_out:
         cnt, win = int(m_out.group(1)), int(m_out.group(2))
         any_clauses.append({"fact": f"f.out_count_{win}m", "op": "gte", "value": cnt})
@@ -138,35 +127,6 @@ def _call_gemini(text: str) -> Dict[str, Any]:
     return json.loads(raw)
 
 
-def _call_openai(text: str) -> Dict[str, Any]:
-    import urllib.request
-
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY not set")
-    payload = {
-        "model": "gpt-4o-mini",
-        "temperature": 0,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"Compile this rule text:\n{text}"},
-        ],
-    }
-    req = urllib.request.Request(
-        "[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=6) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return json.loads(data["choices"][0]["message"]["content"])
-
-
 def compile_rule_text(text: str) -> Dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Empty rule text")
@@ -175,26 +135,14 @@ def compile_rule_text(text: str) -> Dict[str, Any]:
     if cache_key in _RULE_CACHE:
         return _RULE_CACHE[cache_key]
 
-    compiled: Optional[Dict[str, Any]] = None
-    errors: List[str] = []
+    # Prefer deterministic heuristic when it cleanly matches known patterns so fact sets are 100% consistent
+    compiled: Optional[Dict[str, Any]] = _heuristic_compile(text)
 
-    if os.environ.get("GEMINI_API_KEY"):
-        try:
-            compiled = _call_gemini(text)
-        except Exception as e:
-            errors.append(f"Gemini: {e}")
-
-    if compiled is None and os.environ.get("OPENAI_API_KEY"):
-        try:
-            compiled = _call_openai(text)
-        except Exception as e:
-            errors.append(f"OpenAI: {e}")
+    if compiled is None and os.environ.get("GEMINI_API_KEY"):
+        compiled = _call_gemini(text)
 
     if compiled is None:
-        compiled = _heuristic_compile(text)
-
-    if compiled is None:
-        raise RuntimeError("Rule compilation failed: " + " | ".join(errors or ["No parser matched"]))
+        raise RuntimeError("Rule compilation failed")
 
     if not isinstance(compiled, dict) or "when" not in compiled or "then" not in compiled:
         raise ValueError("Invalid compiled rule structure")
